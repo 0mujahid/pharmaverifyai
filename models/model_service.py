@@ -33,6 +33,11 @@ IMAGE_SIZE = (224, 224)
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 THRESHOLD = float(os.environ.get("PHARMAVERIFY_THRESHOLD", "0.5"))
 TESSERACT_CMD = os.environ.get("TESSERACT_CMD") or shutil.which("tesseract")
+# Text is read at this size (long side, pixels): small photos are enlarged and
+# large phone photos are reduced, which keeps OCR fast on a small cloud CPU.
+OCR_SIDE = 1800
+# Seconds allowed for each Tesseract run; free cloud CPUs are much slower than a laptop.
+OCR_TIMEOUT = float(os.environ.get("PHARMAVERIFY_OCR_TIMEOUT", "60"))
 # Confirmed by the model owner: sigmoid label 1 is AUTHENTIC.
 LABEL_1_CLASS = "AUTHENTIC"
 class TfliteModel:
@@ -69,21 +74,24 @@ def _require_ocr_tool() -> None:
 def _read_package_text(image: Image.Image) -> str:
     text_image = ImageOps.autocontrast(ImageOps.grayscale(image))
     text_image = ImageEnhance.Contrast(text_image).enhance(1.5)
-    scale = min(3, max(1, 1800 // max(text_image.size)))
+    longest_side = max(text_image.size)
+    scale = min(3, max(1, OCR_SIDE // longest_side))
     if scale > 1:
         text_image = text_image.resize(
             (text_image.width * scale, text_image.height * scale),
             Image.Resampling.LANCZOS,
         )
+    elif longest_side > OCR_SIDE:
+        text_image.thumbnail((OCR_SIDE, OCR_SIDE), Image.Resampling.LANCZOS)
     text_image = text_image.filter(ImageFilter.UnsharpMask(radius=2, percent=160, threshold=3))
     with tempfile.NamedTemporaryFile(suffix=".png") as image_file:
-        image.save(image_file, format="PNG")
+        text_image.save(image_file, format="PNG")
         image_file.flush()
         orientation = subprocess.run(
             [str(TESSERACT_CMD), image_file.name, "stdout", "--psm", "0"],
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=OCR_TIMEOUT,
         )
         orientation_text = f"{orientation.stdout}\n{orientation.stderr}"
         orientation_match = re.search(r"Orientation in degrees:\s*(0|90|180|270)", orientation_text)
@@ -106,7 +114,7 @@ def _read_package_text(image: Image.Image) -> str:
                 check=True,
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=OCR_TIMEOUT,
             )
             outputs.append(result.stdout.casefold())
     return "\n".join(outputs)
@@ -261,7 +269,8 @@ async def predict(file: UploadFile = File(...)) -> dict[str, object]:
             original_size = list(image.size)
             try:
                 package_text = _read_package_text(image)
-            except (OSError, subprocess.SubprocessError):
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"OCR failed: {type(error).__name__}: {error}", flush=True)
                 raise HTTPException(
                     status_code=503,
                     detail="The medicine-package text check could not finish. Please upload a clearer photo and try again.",
