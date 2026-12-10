@@ -67,8 +67,16 @@ function db(): PDO
         PDO::ATTR_EMULATE_PREPARES => false,
     ];
     // Hosted MySQL (Aiven, TiDB Cloud, Railway...) usually requires TLS: set DB_SSL=true.
+    // Providers with their own CA (Aiven): paste the ca.pem contents into DB_SSL_CA_CERT.
     if (filter_var(appConfig('db_ssl', false), FILTER_VALIDATE_BOOLEAN)) {
         $sslCa = appConfig('db_ssl_ca');
+        $caPem = trim(str_replace('\n', "\n", (string) appConfig('db_ssl_ca_cert', '')));
+        if (!$sslCa && $caPem !== '') {
+            $sslCa = sys_get_temp_dir() . '/pharmaverify-db-ca-' . md5($caPem) . '.pem';
+            if (!is_file($sslCa)) {
+                file_put_contents($sslCa, $caPem . "\n");
+            }
+        }
         if (!$sslCa) {
             foreach (['/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/certs/ca-certificates.crt', '/etc/ssl/cert.pem'] as $candidate) {
                 if (is_file($candidate)) {
