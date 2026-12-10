@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import json
 from contextlib import asynccontextmanager
 from difflib import SequenceMatcher
@@ -38,8 +39,12 @@ TESSERACT_CMD = os.environ.get("TESSERACT_CMD") or shutil.which("tesseract")
 # Text is read at this size (long side, pixels): small photos are enlarged and
 # large phone photos are reduced, which keeps OCR fast on a small cloud CPU.
 OCR_SIDE = 1800
-# Seconds allowed for each Tesseract run; free cloud CPUs are much slower than a laptop.
-OCR_TIMEOUT = float(os.environ.get("PHARMAVERIFY_OCR_TIMEOUT", "60"))
+# Seconds allowed for all Tesseract runs of one scan; free cloud CPUs are much
+# slower than a laptop.
+OCR_BUDGET = float(os.environ.get("PHARMAVERIFY_OCR_TIMEOUT", "90"))
+# Tesseract's default parallel threads fight over a fraction of a CPU in small
+# containers and run far slower than a single thread.
+OCR_ENV = {**os.environ, "OMP_THREAD_LIMIT": os.environ.get("OMP_THREAD_LIMIT", "1")}
 # Confirmed by the model owner: sigmoid label 1 is AUTHENTIC.
 LABEL_1_CLASS = "AUTHENTIC"
 class TfliteModel:
@@ -89,40 +94,53 @@ def _read_package_text(image: Image.Image) -> str:
     elif longest_side > OCR_SIDE:
         text_image.thumbnail((OCR_SIDE, OCR_SIDE), Image.Resampling.LANCZOS)
     text_image = text_image.filter(ImageFilter.UnsharpMask(radius=2, percent=160, threshold=3))
+    deadline = time.monotonic() + OCR_BUDGET
+
+    def tesseract(*args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(TESSERACT_CMD), image_file.name, "stdout", *args],
+            check=check,
+            capture_output=True,
+            text=True,
+            timeout=max(1.0, deadline - time.monotonic()),
+            env=OCR_ENV,
+        )
+
     with tempfile.NamedTemporaryFile(suffix=".png") as image_file:
         text_image.save(image_file, format="PNG")
         image_file.flush()
-        orientation = subprocess.run(
-            [str(TESSERACT_CMD), image_file.name, "stdout", "--psm", "0"],
-            capture_output=True,
-            text=True,
-            timeout=OCR_TIMEOUT,
-        )
-        orientation_text = f"{orientation.stdout}\n{orientation.stderr}"
-        orientation_match = re.search(r"Orientation in degrees:\s*(0|90|180|270)", orientation_text)
-        if orientation_match:
-            angle = int(orientation_match.group(1))
-            if angle:
-                text_image = text_image.rotate(angle, expand=True)
-        image_file.seek(0)
-        image_file.truncate()
-        text_image.save(image_file, format="PNG")
-        image_file.flush()
-        outputs = []
-        for page_mode in ("11", "6"):
-            result = subprocess.run(
-                [
-                    str(TESSERACT_CMD), image_file.name, "stdout",
+        try:
+            orientation = tesseract("--psm", "0")
+        except subprocess.TimeoutExpired:
+            # Rotation is a refinement: read the text as photographed instead.
+            print("OCR orientation check timed out; reading text unrotated.", flush=True)
+        else:
+            orientation_text = f"{orientation.stdout}\n{orientation.stderr}"
+            orientation_match = re.search(r"Orientation in degrees:\s*(0|90|180|270)", orientation_text)
+            if orientation_match:
+                angle = int(orientation_match.group(1))
+                if angle:
+                    text_image = text_image.rotate(angle, expand=True)
+            image_file.seek(0)
+            image_file.truncate()
+            text_image.save(image_file, format="PNG")
+            image_file.flush()
+        outputs: dict[str, str] = {}
+        # Block mode (6) is quicker, so it runs first; sparse mode (11) adds
+        # scattered label text when time allows.
+        for page_mode in ("6", "11"):
+            try:
+                result = tesseract(
                     "--tessdata-dir", str(TESSDATA_DIR), "-l", "eng+ben",
-                    "--psm", page_mode,
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-                timeout=OCR_TIMEOUT,
-            )
-            outputs.append(result.stdout.casefold())
-    return "\n".join(outputs)
+                    "--psm", page_mode, check=True,
+                )
+            except subprocess.TimeoutExpired:
+                if not outputs:
+                    raise
+                print(f"OCR mode {page_mode} timed out; using the text already read.", flush=True)
+                break
+            outputs[page_mode] = result.stdout.casefold()
+    return "\n".join(outputs[mode] for mode in ("11", "6") if mode in outputs)
 
 
 def _extract_batch_number(text: str) -> str | None:
