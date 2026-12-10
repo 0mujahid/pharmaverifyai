@@ -2,3 +2,8 @@ __pycache__/
 *.pyc
 .DS_Store
 Dockerfile
+README.md
+convert_to_tflite.py
+# Keras originals: only the .tflite copies are served.
+weights/*.keras
+weights/*.h5

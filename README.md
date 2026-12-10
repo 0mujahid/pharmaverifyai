@@ -10,7 +10,7 @@ pharmaverifyai/
 │   ├── api/               auth, users, audit, incidents, avatar, image, health, config, db, mailer
 │   ├── database/          PharmaVerify.sql (schema)
 │   └── router.php         local dev server router only
-├── models/                FastAPI + TensorFlow + Tesseract     → Docker host (Render, Railway, Cloud Run, HF Spaces)
+├── models/                FastAPI + TensorFlow Lite + Tesseract → Docker host (Render free tier works)
 │   ├── model_service.py
 │   ├── weights/           .keras / .h5 model files, ImageNet labels
 │   ├── tessdata/          OCR language data (eng, ben)
@@ -23,9 +23,11 @@ pharmaverifyai/
 
 ## Why the model service is not on Vercel
 
-TensorFlow alone is over 500 MB and the service needs the Tesseract binary. Vercel functions are
-limited to 250 MB and have no system packages, so `models/` is deployed as its own Docker
-service and the frontend calls it through `MODEL_API_URL`.
+The service needs the Tesseract OCR binary, and Vercel functions have no system packages, so
+`models/` is deployed as its own Docker service and the frontend calls it through `MODEL_API_URL`.
+It serves TensorFlow Lite copies of the Keras models (identical outputs) with LiteRT, so it needs
+only about 150 MB of memory and fits Render's free 512 MB instance. After retraining, rebuild the
+`.tflite` files with `python models/convert_to_tflite.py` (needs TensorFlow).
 
 ## Deploy
 
@@ -41,8 +43,8 @@ The app creates the remaining tables (`scan_images`, `user_avatars`, `php_sessio
 
 ### 2. Model service (`models/`)
 
-Deploy `models/` as a Docker service (root directory `models`, port from `$PORT`, 2 GB RAM recommended).
-Set `ALLOWED_ORIGINS=https://<your-project>.vercel.app`. Check it at `https://<model-host>/health`.
+Deploy `models/` as a Docker service (root directory `models`, port from `$PORT`; 512 MB RAM is enough).
+The Dockerfile allows `https://pharmaverifyai-9jvz.vercel.app`; override with `ALLOWED_ORIGINS`. Check it at `https://<model-host>/health`.
 
 ### 3. Vercel (frontend + backend)
 

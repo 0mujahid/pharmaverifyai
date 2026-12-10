@@ -1,6 +1,8 @@
-tensorflow==2.21.0
+# Runs the TensorFlow Lite models with LiteRT (no full TensorFlow needed).
 # The medicine-package OCR pre-check also needs the Tesseract system binary on macOS:
 # brew install tesseract   (the Dockerfile installs it for deployment)
+ai-edge-litert>=2.4,<3
+numpy>=2,<3
 fastapi>=0.115,<1
 uvicorn[standard]>=0.34,<1
 pillow>=11,<13

@@ -11,8 +11,8 @@ from difflib import SequenceMatcher
 from io import BytesIO
 from pathlib import Path
 
-import keras
 import numpy as np
+from ai_edge_litert.interpreter import Interpreter
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps, UnidentifiedImageError
@@ -22,9 +22,11 @@ BASE_DIR = Path(__file__).resolve().parent
 WEIGHTS_DIR = BASE_DIR / "weights"
 MODEL_PATH = Path(os.environ.get(
     "PHARMAVERIFY_MODEL_PATH",
-    WEIGHTS_DIR / "pharmaverify_final_model.keras",
+    WEIGHTS_DIR / "pharmaverify_final_model.tflite",
 ))
-PACKAGE_MODEL_PATH = WEIGHTS_DIR / "mobilenet_v2_imagenet.h5"
+# TensorFlow Lite copies of the Keras models (same outputs, far less memory).
+# Rebuild them with models/convert_to_tflite.py after retraining.
+PACKAGE_MODEL_PATH = WEIGHTS_DIR / "mobilenet_v2_imagenet.tflite"
 IMAGENET_LABELS_PATH = WEIGHTS_DIR / "imagenet_class_index.json"
 TESSDATA_DIR = BASE_DIR / "tessdata"
 IMAGE_SIZE = (224, 224)
@@ -33,8 +35,23 @@ THRESHOLD = float(os.environ.get("PHARMAVERIFY_THRESHOLD", "0.5"))
 TESSERACT_CMD = os.environ.get("TESSERACT_CMD") or shutil.which("tesseract")
 # Confirmed by the model owner: sigmoid label 1 is AUTHENTIC.
 LABEL_1_CLASS = "AUTHENTIC"
-model = None
-package_model = None
+class TfliteModel:
+    """Runs a TensorFlow Lite model; called like the Keras model it replaces."""
+
+    def __init__(self, path: Path) -> None:
+        self._interpreter = Interpreter(model_path=str(path))
+        self._interpreter.allocate_tensors()
+        self._input = self._interpreter.get_input_details()[0]["index"]
+        self._output = self._interpreter.get_output_details()[0]["index"]
+
+    def __call__(self, batch: np.ndarray) -> np.ndarray:
+        self._interpreter.set_tensor(self._input, batch.astype(np.float32))
+        self._interpreter.invoke()
+        return np.array(self._interpreter.get_tensor(self._output))
+
+
+model: TfliteModel | None = None
+package_model: TfliteModel | None = None
 imagenet_labels: list[str] = []
 
 
@@ -180,9 +197,8 @@ async def lifespan(_: FastAPI):
     if not PACKAGE_MODEL_PATH.is_file() or not IMAGENET_LABELS_PATH.is_file():
         raise RuntimeError("Image package-screening model or ImageNet labels are missing.")
     _require_ocr_tool()
-    model = keras.saving.load_model(MODEL_PATH, compile=False)
-    package_model = keras.applications.MobileNetV2(weights=None, include_top=True)
-    package_model.load_weights(PACKAGE_MODEL_PATH)
+    model = TfliteModel(MODEL_PATH)
+    package_model = TfliteModel(PACKAGE_MODEL_PATH)
     with IMAGENET_LABELS_PATH.open(encoding="utf-8") as labels_file:
         index = json.load(labels_file)
     imagenet_labels = [index[str(i)][1] for i in range(len(index))]
@@ -256,8 +272,9 @@ async def predict(file: UploadFile = File(...)) -> dict[str, object]:
         raise HTTPException(status_code=400, detail="The uploaded file is not a readable image.")
 
     object_batch = np.expand_dims(np.asarray(image, dtype=np.float32), axis=0)
-    object_batch = keras.applications.mobilenet_v2.preprocess_input(object_batch)
-    object_scores = np.asarray(package_model(object_batch, training=False))[0]
+    # MobileNetV2 preprocessing: scale 0-255 pixels to -1..1.
+    object_batch = object_batch / 127.5 - 1.0
+    object_scores = package_model(object_batch)[0]
     package_detected = _looks_like_medicine_package(package_text, object_scores)
     if not package_detected:
         raise HTTPException(
@@ -268,8 +285,8 @@ async def predict(file: UploadFile = File(...)) -> dict[str, object]:
             },
         )
 
-    # The .keras model already contains its 0-255 to -1..1 rescaling layers.
-    raw_score = float(np.asarray(model(batch, training=False)).reshape(-1)[0])
+    # The model already contains its 0-255 to -1..1 rescaling layers.
+    raw_score = float(model(batch).reshape(-1)[0])
     raw_score = min(1.0, max(0.0, raw_score))
     authentic_probability = raw_score if LABEL_1_CLASS == "AUTHENTIC" else 1.0 - raw_score
     counterfeit_probability = 1.0 - authentic_probability
