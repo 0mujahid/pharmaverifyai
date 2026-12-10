@@ -1,0 +1,7 @@
+tensorflow==2.21.0
+# The medicine-package OCR pre-check also needs the Tesseract system binary on macOS:
+# brew install tesseract   (the Dockerfile installs it for deployment)
+fastapi>=0.115,<1
+uvicorn[standard]>=0.34,<1
+pillow>=11,<13
+python-multipart>=0.0.20,<1

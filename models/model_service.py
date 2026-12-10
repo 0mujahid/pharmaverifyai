@@ -1,0 +1,291 @@
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import json
+from contextlib import asynccontextmanager
+from difflib import SequenceMatcher
+from io import BytesIO
+from pathlib import Path
+
+import keras
+import numpy as np
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps, UnidentifiedImageError
+
+
+BASE_DIR = Path(__file__).resolve().parent
+WEIGHTS_DIR = BASE_DIR / "weights"
+MODEL_PATH = Path(os.environ.get(
+    "PHARMAVERIFY_MODEL_PATH",
+    WEIGHTS_DIR / "pharmaverify_final_model.keras",
+))
+PACKAGE_MODEL_PATH = WEIGHTS_DIR / "mobilenet_v2_imagenet.h5"
+IMAGENET_LABELS_PATH = WEIGHTS_DIR / "imagenet_class_index.json"
+TESSDATA_DIR = BASE_DIR / "tessdata"
+IMAGE_SIZE = (224, 224)
+MAX_IMAGE_BYTES = 12 * 1024 * 1024
+THRESHOLD = float(os.environ.get("PHARMAVERIFY_THRESHOLD", "0.5"))
+TESSERACT_CMD = os.environ.get("TESSERACT_CMD") or shutil.which("tesseract")
+# Confirmed by the model owner: sigmoid label 1 is AUTHENTIC.
+LABEL_1_CLASS = "AUTHENTIC"
+model = None
+package_model = None
+imagenet_labels: list[str] = []
+
+
+def _require_ocr_tool() -> None:
+    if not TESSERACT_CMD:
+        raise RuntimeError("Medicine package check needs Tesseract OCR. Install it with: brew install tesseract")
+    missing_languages = [
+        language for language in ("eng", "ben")
+        if not (TESSDATA_DIR / f"{language}.traineddata").is_file()
+    ]
+    if missing_languages:
+        raise RuntimeError(f"Missing OCR language data: {', '.join(missing_languages)}")
+
+
+def _read_package_text(image: Image.Image) -> str:
+    text_image = ImageOps.autocontrast(ImageOps.grayscale(image))
+    text_image = ImageEnhance.Contrast(text_image).enhance(1.5)
+    scale = min(3, max(1, 1800 // max(text_image.size)))
+    if scale > 1:
+        text_image = text_image.resize(
+            (text_image.width * scale, text_image.height * scale),
+            Image.Resampling.LANCZOS,
+        )
+    text_image = text_image.filter(ImageFilter.UnsharpMask(radius=2, percent=160, threshold=3))
+    with tempfile.NamedTemporaryFile(suffix=".png") as image_file:
+        image.save(image_file, format="PNG")
+        image_file.flush()
+        orientation = subprocess.run(
+            [str(TESSERACT_CMD), image_file.name, "stdout", "--psm", "0"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        orientation_text = f"{orientation.stdout}\n{orientation.stderr}"
+        orientation_match = re.search(r"Orientation in degrees:\s*(0|90|180|270)", orientation_text)
+        if orientation_match:
+            angle = int(orientation_match.group(1))
+            if angle:
+                text_image = text_image.rotate(angle, expand=True)
+        image_file.seek(0)
+        image_file.truncate()
+        text_image.save(image_file, format="PNG")
+        image_file.flush()
+        outputs = []
+        for page_mode in ("11", "6"):
+            result = subprocess.run(
+                [
+                    str(TESSERACT_CMD), image_file.name, "stdout",
+                    "--tessdata-dir", str(TESSDATA_DIR), "-l", "eng+ben",
+                    "--psm", page_mode,
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            outputs.append(result.stdout.casefold())
+    return "\n".join(outputs)
+
+
+def _extract_batch_number(text: str) -> str | None:
+    """Read a batch/lot code only when OCR sees a nearby printed label."""
+    digit_map = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+    lines = [line.translate(digit_map).strip() for line in text.splitlines()]
+    label = re.compile(
+        r"(?:\bbatch\s*(?:number|no\.?|#)?|\blot\s*(?:number|no\.?|#)?|"
+        r"\bb\.?\s*no\.?|ব্যাচ\s*(?:নং|নম্বর)?|লট\s*(?:নং|নম্বর)?)\s*[:#=\-]?\s*",
+        re.IGNORECASE,
+    )
+    code = re.compile(r"([A-Z0-9\u0980-\u09FF][A-Z0-9\u0980-\u09FF./-]{2,})", re.IGNORECASE)
+    for index, line in enumerate(lines):
+        match = label.search(line)
+        if not match:
+            continue
+        candidates = [line[match.end():]]
+        if index + 1 < len(lines):
+            candidates.append(lines[index + 1])
+        for candidate in candidates:
+            value = code.search(candidate.strip().upper())
+            if value:
+                batch = value.group(1).strip("./-")
+                if len(batch) >= 3 and re.search(r"\d", batch):
+                    return batch.upper()
+    return None
+
+
+def _looks_like_medicine_package(text: str, object_scores: np.ndarray) -> bool:
+    digit_map = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+    normalized = re.sub(r"\s+", " ", text.casefold()).replace("μ", "u").replace("µ", "u")
+    normalized = normalized.translate(digit_map)
+    dosage_form = (
+        r"\b(?:tablet|tablets|capsule|capsules|caplet|syrup|suspension|injection|"
+        r"ointment|paracetamol|acetaminophen|ibuprofen|amoxicillin|miltefos(?:ine)?|antibiotic|"
+        r"analgesic|active ingredient)\b"
+    )
+    dose = r"\b\d+(?:\.\d+)?\s*(?:mg|mcg|ug|ml|iu)\b|\d+\s*(?:মিগ্রা|মিলিগ্রাম|মিলি)"
+    bangla_medicine_terms = ("ওষুধ", "ঔষধ", "ট্যাবলেট", "ক্যাপসুল", "সিরাপ", "ইনজেকশন", "মিলিগ্রাম", "মিগ্রা")
+    if any(term in normalized for term in bangla_medicine_terms):
+        return True
+
+    known_medicine = ("paracetamol", "acetaminophen", "ibuprofen", "amoxicillin", "miltefos", "miltefosine")
+    words = re.findall(r"[a-z]+", normalized)
+    has_known_drug_with_strength = (
+        any(word.startswith(known_medicine) for word in words)
+        and bool(re.search(r"\b\d{1,4}\b", normalized))
+    )
+    fuzzy_drug_term = any(
+        len(word) >= 8 and any(SequenceMatcher(None, word, drug).ratio() >= 0.76 for drug in known_medicine)
+        for word in words
+    )
+    # An application screenshot can contain the word "medication", so a
+    # generic UI label alone is not enough. Require a dose or dosage-form cue.
+    if (
+        has_known_drug_with_strength
+        or fuzzy_drug_term
+        or re.search(dosage_form, normalized)
+        or re.search(dose, normalized)
+    ):
+        return True
+
+    # The ImageNet screen recognizes pill bottles and common package shapes.
+    # The packet cutoff rejects strongly recognized food wrappers such as the
+    # KitKat example while retaining visually similar low-confidence packs.
+    scores = object_scores.reshape(-1)
+    class_scores = dict(zip(imagenet_labels, scores, strict=False))
+    if class_scores.get("pill_bottle", 0.0) >= 0.02:
+        return True
+    if class_scores.get("medicine_chest", 0.0) >= 0.02:
+        return True
+    if class_scores.get("Band_Aid", 0.0) >= 0.10:
+        return True
+    packet_score = class_scores.get("packet", 0.0)
+    # Require a stronger package-shape signal. A Milky Way wrapper scored
+    # 0.028 as "packet"; the shown pink blister pack scored 0.072.
+    return 0.05 <= packet_score < 0.20
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    global model, package_model, imagenet_labels
+    if not MODEL_PATH.is_file():
+        raise RuntimeError(f"Keras model file not found: {MODEL_PATH}")
+    if not PACKAGE_MODEL_PATH.is_file() or not IMAGENET_LABELS_PATH.is_file():
+        raise RuntimeError("Image package-screening model or ImageNet labels are missing.")
+    _require_ocr_tool()
+    model = keras.saving.load_model(MODEL_PATH, compile=False)
+    package_model = keras.applications.MobileNetV2(weights=None, include_top=True)
+    package_model.load_weights(PACKAGE_MODEL_PATH)
+    with IMAGENET_LABELS_PATH.open(encoding="utf-8") as labels_file:
+        index = json.load(labels_file)
+    imagenet_labels = [index[str(i)][1] for i in range(len(index))]
+    yield
+    model = None
+    package_model = None
+
+
+# Add your Vercel domain(s) here through the ALLOWED_ORIGINS env var (comma-separated),
+# e.g. ALLOWED_ORIGINS=https://pharmaverify.vercel.app
+ALLOWED_ORIGINS = [
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
+    "http://127.0.0.1:5500",
+    "http://localhost:5500",
+    "http://127.0.0.1",
+    "http://localhost",
+    *[origin.strip().rstrip("/") for origin in os.environ.get("ALLOWED_ORIGINS", "").split(",") if origin.strip()],
+]
+
+app = FastAPI(title="PharmaVerify model API", version="1.0.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"]
+)
+
+
+@app.get("/health")
+def health() -> dict[str, object]:
+    return {
+        "ok": model is not None,
+        "model": MODEL_PATH.name,
+        "input_size": list(IMAGE_SIZE),
+        "label_1_class": LABEL_1_CLASS,
+        "threshold": THRESHOLD,
+        "medicine_package_check": "English/Bengali OCR and image screen ready",
+        "package_screen_version": "ocr-eng-ben-imagenet-v3",
+    }
+
+
+@app.post("/predict")
+async def predict(file: UploadFile = File(...)) -> dict[str, object]:
+    if model is None or package_model is None:
+        raise HTTPException(status_code=503, detail="The model is not loaded.")
+    if file.content_type and not file.content_type.startswith("image/"):
+        raise HTTPException(status_code=415, detail="Upload a JPG, PNG, or other image file.")
+
+    contents = await file.read(MAX_IMAGE_BYTES + 1)
+    if not contents:
+        raise HTTPException(status_code=400, detail="The uploaded image is empty.")
+    if len(contents) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Image must be smaller than 12 MB.")
+
+    try:
+        with Image.open(BytesIO(contents)) as source:
+            image = ImageOps.exif_transpose(source).convert("RGB")
+            original_size = list(image.size)
+            try:
+                package_text = _read_package_text(image)
+            except (OSError, subprocess.SubprocessError):
+                raise HTTPException(
+                    status_code=503,
+                    detail="The medicine-package text check could not finish. Please upload a clearer photo and try again.",
+                )
+            image = image.resize(IMAGE_SIZE, Image.Resampling.BILINEAR)
+            batch = np.expand_dims(np.asarray(image, dtype=np.float32), axis=0)
+    except (UnidentifiedImageError, OSError, ValueError):
+        raise HTTPException(status_code=400, detail="The uploaded file is not a readable image.")
+
+    object_batch = np.expand_dims(np.asarray(image, dtype=np.float32), axis=0)
+    object_batch = keras.applications.mobilenet_v2.preprocess_input(object_batch)
+    object_scores = np.asarray(package_model(object_batch, training=False))[0]
+    package_detected = _looks_like_medicine_package(package_text, object_scores)
+    if not package_detected:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "not_medicine_package",
+                "message": "This image does not appear to show medicine packaging. Please upload a clear photo of the medicine package, including its printed name or dosage.",
+            },
+        )
+
+    # The .keras model already contains its 0-255 to -1..1 rescaling layers.
+    raw_score = float(np.asarray(model(batch, training=False)).reshape(-1)[0])
+    raw_score = min(1.0, max(0.0, raw_score))
+    authentic_probability = raw_score if LABEL_1_CLASS == "AUTHENTIC" else 1.0 - raw_score
+    counterfeit_probability = 1.0 - authentic_probability
+    status = "AUTHENTIC" if authentic_probability >= THRESHOLD else "COUNTERFEIT"
+    confidence = authentic_probability if status == "AUTHENTIC" else counterfeit_probability
+
+    return {
+        "status": status,
+        "label": "AUTHENTIC MEDICATION" if status == "AUTHENTIC" else "COUNTERFEIT",
+        "confidence": round(confidence, 6),
+        "authentic_probability": round(authentic_probability, 6),
+        "counterfeit_probability": round(counterfeit_probability, 6),
+        "label_1_score": round(raw_score, 6),
+        "label_1_class": LABEL_1_CLASS,
+        "threshold": THRESHOLD,
+        "input_size": list(IMAGE_SIZE),
+        "original_size": original_size,
+        "batch_number": _extract_batch_number(package_text),
+    }

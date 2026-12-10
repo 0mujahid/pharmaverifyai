@@ -1,0 +1,140 @@
+/* Three-Way Theme Tokens: Light, Dark, and Pharma Clinical */
+body.theme-light {
+    --bg-main: #f8fafc;
+    --bg-surface: #ffffff;
+    --text-head: #0f172a;
+  }
+  
+  body.theme-dark {
+    --bg-main: #0b1120;
+    --bg-surface: #1e293b;
+    --text-head: #f8fafc;
+  }
+  
+  body.theme-pharma {
+    --bg-main: #f0fdf4;
+    --bg-surface: #ffffff;
+    --text-head: #064e3b;
+  }
+  
+  body {
+    background-color: var(--bg-main);
+    color: var(--text-head);
+    transition: background-color 0.3s ease, color 0.3s ease;
+  }
+  
+  /* Glassmorphism Navigation Panel */
+  .glass-panel {
+    background: rgba(255, 255, 255, 0.85);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  
+  .theme-dark .glass-panel {
+    background: rgba(15, 23, 42, 0.88);
+  }
+  
+  .theme-pharma .glass-panel {
+    background: rgba(240, 253, 244, 0.9);
+  }
+  
+  /* Holographic Laser Sweep Animation */
+  @keyframes scanLaser {
+    0%, 100% { top: 2%; }
+    50% { top: 94%; }
+  }
+  
+  .animate-scan-laser {
+    animation: scanLaser 2.4s ease-in-out infinite;
+  }
+  
+  .laser-line {
+    background: linear-gradient(90deg, rgba(14,165,233,0) 0%, rgba(16,185,129,0.95) 50%, rgba(14,165,233,0) 100%);
+    box-shadow: 0 0 16px rgba(16, 185, 129, 0.9), 0 0 28px rgba(14, 165, 233, 0.6);
+  }
+
+  .scan3d-stage {
+    perspective: 900px;
+    perspective-origin: 50% 45%;
+    transform-style: preserve-3d;
+    isolation: isolate;
+  }
+
+  .scan3d-card {
+    transform-style: preserve-3d;
+    animation: scanPackageFloat 4.2s ease-in-out infinite;
+    box-shadow: 0 14px 28px rgba(2, 6, 23, .28), inset 0 0 22px rgba(16, 185, 129, .1);
+    will-change: transform;
+  }
+
+  .scan3d-card #processing-image {
+    transform: translateZ(10px);
+    filter: drop-shadow(0 8px 8px rgba(0, 0, 0, .28));
+  }
+
+  .scan3d-hud {
+    transform: translateZ(22px);
+  }
+
+  .scan3d-depth {
+    position: absolute;
+    inset: 5px 8px 0;
+    border-radius: 16px;
+    background: linear-gradient(130deg, #0f766e, #0f172a 62%, #164e63);
+    border: 1px solid rgba(45, 212, 191, .4);
+    transform: rotateY(-5deg) translateZ(-16px) translateY(3px);
+    box-shadow: 0 14px 24px rgba(15, 23, 42, .35);
+  }
+
+  .scan3d-shadow {
+    position: absolute;
+    left: 20%;
+    right: 20%;
+    bottom: -3px;
+    height: 12px;
+    border-radius: 50%;
+    background: rgba(16, 185, 129, .32);
+    filter: blur(9px);
+    animation: scanShadowPulse 4.2s ease-in-out infinite;
+  }
+
+  @keyframes scanPackageFloat {
+    0%, 100% { transform: rotateX(2deg) rotateY(-5deg) translateY(0); }
+    50% { transform: rotateX(-2deg) rotateY(5deg) translateY(-4px); }
+  }
+
+  @keyframes scanShadowPulse {
+    0%, 100% { transform: scaleX(.88); opacity: .5; }
+    50% { transform: scaleX(1.08); opacity: .85; }
+  }
+
+  @keyframes scanProgressIndeterminate {
+    0% { transform: translateX(-120%); }
+    100% { transform: translateX(360%); }
+  }
+
+  .scan-progress-indicator {
+    width: 32%;
+    animation: scanProgressIndeterminate 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  .scan-frame-glow {
+    background: linear-gradient(180deg, rgba(16,185,129,.12), transparent 50%, rgba(14,165,233,.10));
+    animation: scanFramePulse 2.6s ease-in-out infinite;
+  }
+
+  @keyframes scanFramePulse {
+    0%, 100% { opacity: .25; }
+    50% { opacity: .9; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .animate-scan-laser, .scan-progress-indicator, .scan-frame-glow, .scan3d-card, .scan3d-shadow { animation: none; }
+    .scan3d-card { transform: none; }
+    .scan-progress-indicator { transform: translateX(100%); }
+  }
+
+/* Bangla mode: use the Bangla typeface first so Bengali glyphs render cleanly */
+body.lang-bn {
+  font-family: "Hind Siliguri", "Plus Jakarta Sans", sans-serif;
+}

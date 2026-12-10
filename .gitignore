@@ -1,0 +1,8 @@
+backend/api/config.local.php
+.venv-model/
+__pycache__/
+.env
+.env.*
+!.env.example
+.vercel/
+.DS_Store

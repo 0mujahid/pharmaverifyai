@@ -1,0 +1,10 @@
+# The model service is deployed separately (it is too large for a Vercel function).
+models/
+.venv-model/
+__pycache__/
+backend/api/config.local.php
+backend/router.php
+.env
+.env.*
+!.env.example
+.DS_Store
