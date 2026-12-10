@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import json
 from contextlib import asynccontextmanager
 from difflib import SequenceMatcher
@@ -15,6 +16,7 @@ import numpy as np
 from ai_edge_litert.interpreter import Interpreter
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps, UnidentifiedImageError
 
 
@@ -46,13 +48,16 @@ class TfliteModel:
     def __init__(self, path: Path) -> None:
         self._interpreter = Interpreter(model_path=str(path))
         self._interpreter.allocate_tensors()
+        # One interpreter must not run two images at once (scans run in threads).
+        self._lock = threading.Lock()
         self._input = self._interpreter.get_input_details()[0]["index"]
         self._output = self._interpreter.get_output_details()[0]["index"]
 
     def __call__(self, batch: np.ndarray) -> np.ndarray:
-        self._interpreter.set_tensor(self._input, batch.astype(np.float32))
-        self._interpreter.invoke()
-        return np.array(self._interpreter.get_tensor(self._output))
+        with self._lock:
+            self._interpreter.set_tensor(self._input, batch.astype(np.float32))
+            self._interpreter.invoke()
+            return np.array(self._interpreter.get_tensor(self._output))
 
 
 model: TfliteModel | None = None
@@ -263,6 +268,13 @@ async def predict(file: UploadFile = File(...)) -> dict[str, object]:
     if len(contents) > MAX_IMAGE_BYTES:
         raise HTTPException(status_code=413, detail="Image must be smaller than 12 MB.")
 
+    # OCR and inference take many seconds on a small CPU. Running them in a worker
+    # thread keeps the server answering other requests, including the host's
+    # health checks, which otherwise time out and restart the service mid-scan.
+    return await run_in_threadpool(_analyse_image, contents)
+
+
+def _analyse_image(contents: bytes) -> dict[str, object]:
     try:
         with Image.open(BytesIO(contents)) as source:
             image = ImageOps.exif_transpose(source).convert("RGB")
