@@ -1,6 +1,22 @@
 <?php
 declare(strict_types=1);
 
+// Never print PHP errors into API responses (they break the JSON and expose server paths);
+// anything not caught by an endpoint becomes a JSON error and goes to the server log.
+ini_set('display_errors', '0');
+set_exception_handler(static function (Throwable $error): void {
+    error_log('PharmaVerify unhandled error: ' . $error->getMessage());
+    if (!headers_sent()) {
+        http_response_code(503);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+    }
+    $message = $error instanceof PDOException || str_contains($error->getMessage(), 'DB_')
+        ? 'The database is not reachable. Check the DB_* environment variables in Vercel.'
+        : 'The server could not complete the request.';
+    echo json_encode(['error' => $message]);
+});
+
 /**
  * Settings come from environment variables first (Vercel: Project Settings > Environment Variables),
  * then from api/config.local.php for local development. Env names are the upper-case keys,
