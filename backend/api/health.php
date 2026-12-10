@@ -13,7 +13,7 @@ try {
     // Names of missing settings and the kind of failure only: never values, hosts or passwords.
     $missing = [];
     foreach (['DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD'] as $name) {
-        if (getenv($name) === false || getenv($name) === '') {
+        if (envValue($name) === null) {
             $missing[] = $name;
         }
     }
@@ -43,5 +43,14 @@ try {
         'missing_settings' => $missing,
         'ssl_enabled' => filter_var(appConfig('db_ssl', false), FILTER_VALIDATE_BOOLEAN),
         'ca_cert_set' => trim((string) appConfig('db_ssl_ca_cert', '')) !== '',
+        // Where the runtime exposes environment variables (yes/no only), to tell a missing
+        // Vercel setting apart from a PHP runtime that hides variables.
+        'env_check' => [
+            'on_vercel' => envValue('VERCEL') !== null,
+            'vercel_env' => envValue('VERCEL_ENV'),
+            'db_host_in_getenv' => getenv('DB_HOST') !== false && getenv('DB_HOST') !== '',
+            'db_host_in_server' => !empty($_SERVER['DB_HOST']),
+            'db_host_in_env' => !empty($_ENV['DB_HOST']),
+        ],
     ]);
 }

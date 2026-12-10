@@ -24,11 +24,22 @@ set_exception_handler(static function (Throwable $error): void {
  */
 function appConfig(string $key, mixed $default = null): mixed
 {
-    $env = getenv(strtoupper($key));
-    if ($env !== false && $env !== '') {
+    $env = envValue(strtoupper($key));
+    if ($env !== null) {
         return $env;
     }
     return localConfig($key, $default);
+}
+
+/** An environment variable from getenv(), $_SERVER or $_ENV (PHP runtimes differ), or null if unset/empty. */
+function envValue(string $name): ?string
+{
+    foreach ([getenv($name), $_SERVER[$name] ?? null, $_ENV[$name] ?? null] as $value) {
+        if (is_string($value) && $value !== '') {
+            return $value;
+        }
+    }
+    return null;
 }
 
 /** A value from api/config.local.php only (ignores environment variables). */
@@ -167,7 +178,7 @@ function sessionStart(): void
     $sessionLifetime = 14 * 24 * 60 * 60;
     ini_set('session.gc_maxlifetime', (string) $sessionLifetime);
     // Database sessions on Vercel (VERCEL is set automatically there) or when SESSION_DRIVER=database.
-    if (getenv('VERCEL') || appConfig('session_driver') === 'database') {
+    if (envValue('VERCEL') !== null || appConfig('session_driver') === 'database') {
         session_set_save_handler(new DatabaseSessionHandler(db(), $sessionLifetime), true);
     }
     session_set_cookie_params([
