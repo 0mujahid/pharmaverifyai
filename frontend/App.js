@@ -1,6 +1,6 @@
 import { StateStore } from './StateStore.js?v=20261209e';
-import { UIManager } from './UIManager.js?v=20261209k';
-import { VisionEngine } from './VisionEngine.js?v=20261209d';
+import { UIManager } from './UIManager.js?v=20261210a';
+import { VisionEngine } from './VisionEngine.js?v=20261210a';
 
 class PharmaVerifyApp {
   constructor() {
@@ -35,7 +35,7 @@ class PharmaVerifyApp {
   }
 
   async authRequest(action, payload = {}) {
-    const endpoint = action === 'me' ? './api/auth.php?action=me' : './api/auth.php';
+    const endpoint = action === 'me' ? './api/auth?action=me' : './api/auth';
     const response = await fetch(endpoint, {
       method: action === 'me' ? 'GET' : 'POST',
       credentials: 'same-origin',
@@ -58,7 +58,7 @@ class PharmaVerifyApp {
   /** Stays silent when the database is reachable; shows a warning only if it is not. */
   async checkDatabaseConnection() {
     try {
-      const response = await fetch('./api/health.php', { credentials: 'same-origin', cache: 'no-store' });
+      const response = await fetch('./api/health', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error('Database unavailable');
     } catch {
@@ -148,7 +148,7 @@ class PharmaVerifyApp {
       return;
     }
     try {
-      const response = await fetch('./api/audit.php', { credentials: 'same-origin', cache: 'no-store' });
+      const response = await fetch('./api/audit', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not load scan history.');
       this.store.auditLogs = result.logs || [];
@@ -164,7 +164,7 @@ class PharmaVerifyApp {
       return;
     }
     try {
-      const response = await fetch('./api/auth.php?action=profile', { credentials: 'same-origin', cache: 'no-store' });
+      const response = await fetch('./api/auth?action=profile', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.profile) throw new Error(result.error || 'Could not load your profile.');
       document.getElementById('mobile-nav-drawer')?.classList.add('hidden');
@@ -198,7 +198,7 @@ class PharmaVerifyApp {
       context.fillRect(0, 0, canvas.width, canvas.height);
       context.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, canvas.width, canvas.height);
       bitmap.close?.();
-      const response = await fetch('./api/avatar.php', {
+      const response = await fetch('./api/avatar', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -215,7 +215,7 @@ class PharmaVerifyApp {
 
   async removeProfilePhoto() {
     try {
-      const response = await fetch('./api/avatar.php', {
+      const response = await fetch('./api/avatar', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -267,7 +267,7 @@ class PharmaVerifyApp {
     button.disabled = true;
     message.classList.add('hidden');
     try {
-      const response = await fetch('./api/users.php', {
+      const response = await fetch('./api/users', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -358,7 +358,7 @@ class PharmaVerifyApp {
       return;
     }
     try {
-      const response = await fetch('./api/users.php', { credentials: 'same-origin', cache: 'no-store' });
+      const response = await fetch('./api/users', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Could not load users.');
       this.store.users = result.users || [];
@@ -377,7 +377,7 @@ class PharmaVerifyApp {
     const message = document.getElementById('delete-user-message');
     button.disabled = true;
     try {
-      const response = await fetch('./api/users.php', {
+      const response = await fetch('./api/users', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -406,7 +406,7 @@ class PharmaVerifyApp {
     const label = user ? `${user.name} (${user.contact || ''})` : 'this user';
     if (!confirm(`Generate a password reset code for ${label}?\nAny earlier code for this user stops working.`)) return;
     try {
-      const response = await fetch('./api/users.php', {
+      const response = await fetch('./api/users', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -423,7 +423,7 @@ class PharmaVerifyApp {
 
   async updateUser(userId, changes) {
     try {
-      const response = await fetch('./api/users.php', {
+      const response = await fetch('./api/users', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -445,7 +445,7 @@ class PharmaVerifyApp {
       return;
     }
     try {
-      const response = await fetch('./api/incidents.php', { credentials: 'same-origin', cache: 'no-store' });
+      const response = await fetch('./api/incidents', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Could not load incident reports.');
       this.store.incidentReports = result.reports || [];
@@ -477,7 +477,7 @@ class PharmaVerifyApp {
     button.innerText = 'Saving…';
     try {
       const sample = this.store.latestPrediction;
-      const response = await fetch('./api/incidents.php', {
+      const response = await fetch('./api/incidents', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -508,7 +508,7 @@ class PharmaVerifyApp {
 
   async reviewIncidentReport(reportId, reviewStatus) {
     try {
-      const response = await fetch('./api/incidents.php', {
+      const response = await fetch('./api/incidents', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },

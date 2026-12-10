@@ -6,9 +6,11 @@ declare(strict_types=1);
 
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) ?: '/';
 
-if (preg_match('#^/api/([A-Za-z0-9_-]+\.php)$#', $path, $match)) {
-    $script = __DIR__ . '/api/' . $match[1];
-    if ($match[1] === 'config.local.php' || !is_file($script)) {
+// /api/auth and /api/auth.php both run backend/api/auth.php (Vercel blocks URLs ending in .php,
+// so the frontend uses the short form).
+if (preg_match('#^/api/([A-Za-z0-9_-]+)(?:\.php)?$#', $path, $match)) {
+    $script = __DIR__ . '/api/' . $match[1] . '.php';
+    if ($match[1] === 'config.local' || !is_file($script)) {
         http_response_code(404);
         return true;
     }

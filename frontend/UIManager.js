@@ -355,7 +355,7 @@ export class UIManager {
     }
 
     scanImageUrl(scanId, download = false) {
-      return `./api/image.php?scan_id=${Number(scanId)}${download ? '&download=1' : ''}`;
+      return `./api/image?scan_id=${Number(scanId)}${download ? '&download=1' : ''}`;
     }
 
     openImageViewer(scanId, title) {
@@ -457,7 +457,7 @@ export class UIManager {
     }
 
     avatarUrl(userId, version) {
-      return version ? `./api/avatar.php?user_id=${Number(userId)}&v=${encodeURIComponent(version)}` : null;
+      return version ? `./api/avatar?user_id=${Number(userId)}&v=${encodeURIComponent(version)}` : null;
     }
 
     /** Opens the profile dialog. readOnly is used when an admin views another user's account. */

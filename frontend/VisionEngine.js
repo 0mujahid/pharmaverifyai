@@ -223,7 +223,7 @@ export class VisionEngine {
     } catch {
       imageData = null; // The scan is still saved without its photo.
     }
-    const response = await fetch('./api/audit.php', {
+    const response = await fetch('./api/audit', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },

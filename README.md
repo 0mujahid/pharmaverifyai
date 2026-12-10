@@ -16,7 +16,7 @@ pharmaverifyai/
 │   ├── tessdata/          OCR language data (eng, ben)
 │   ├── requirements.txt
 │   └── Dockerfile
-├── vercel.json            routes /api/*.php → backend/api, everything else → frontend
+├── vercel.json            routes /api/<name> → backend/api/<name>.php, everything else → frontend
 ├── .vercelignore          keeps models/ and local secrets out of the Vercel upload
 └── .env.example           every environment variable used in production
 ```
@@ -49,7 +49,7 @@ Set `ALLOWED_ORIGINS=https://<your-project>.vercel.app`. Check it at `https://<m
 1. Push the repo to GitHub and import it in Vercel (root directory: the repo root; framework preset: *Other*).
 2. Add the variables from `.env.example` (DB_*, SMTP_*, ADMIN_REGISTRATION_CODE, MODEL_API_URL) under
    Project Settings → Environment Variables.
-3. Deploy. Check `https://<your-project>.vercel.app/api/health.php`.
+3. Deploy. Check `https://<your-project>.vercel.app/api/health`.
 
 On Vercel, PHP sessions are stored in MySQL (`php_sessions` table) because serverless functions don't share a disk.
 
