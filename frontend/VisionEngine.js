@@ -17,6 +17,50 @@ export class VisionEngine {
     }
   }
 
+  /**
+   * Quietly wakes the model service, which sleeps after a while on a free host
+   * and needs close to a minute to start. Called when a photo is chosen, so it
+   * is usually awake by the time Verify is pressed.
+   */
+  wakeModel() {
+    const now = Date.now();
+    if (this.lastWake && now - this.lastWake < 60_000) return;
+    this.lastWake = now;
+    fetch(`${MODEL_API_URL}/health`, { cache: 'no-store' }).catch(() => {});
+  }
+
+  /**
+   * Shrinks large phone photos before upload. The service reads text at most
+   * 1800 px on the long side and classifies at 224×224, so sending more only
+   * makes the upload and decoding slower. Falls back to the original file.
+   */
+  async prepareUpload(file, maxSide = 1800, quality = 0.92) {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const longest = Math.max(bitmap.width, bitmap.height);
+      if (longest <= maxSide) {
+        bitmap.close?.();
+        return file;
+      }
+      const scale = maxSide / longest;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close?.();
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (!blob || blob.size >= file.size) return file;
+      const name = (file.name || 'medicine-packaging').replace(/\.[^.]+$/, '') + '.jpg';
+      return new File([blob], name, { type: 'image/jpeg' });
+    } catch {
+      return file;
+    }
+  }
+
   loadPreset(key) {
     const sample = this.store.presets[key];
     if (!sample) return;
@@ -32,6 +76,7 @@ export class VisionEngine {
       this.ui.showToast('Choose an image file.', 'error');
       return;
     }
+    this.wakeModel();
 
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -132,8 +177,9 @@ export class VisionEngine {
 
     try {
       document.getElementById(stepIds[0]).className = 'flex items-center gap-3 text-xs font-bold text-emerald-600 dark:text-emerald-400';
+      const uploadFile = await this.prepareUpload(sample.sourceFile);
       const formData = new FormData();
-      formData.append('file', sample.sourceFile, sample.sourceFile.name || 'medicine-packaging.jpg');
+      formData.append('file', uploadFile, uploadFile.name || 'medicine-packaging.jpg');
       const response = await fetch(`${MODEL_API_URL}/predict`, { method: 'POST', body: formData });
       const prediction = await response.json().catch(() => ({}));
       if (!response.ok) {

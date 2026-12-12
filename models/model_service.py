@@ -81,7 +81,7 @@ def _require_ocr_tool() -> None:
         raise RuntimeError(f"Missing OCR language data: {', '.join(missing_languages)}")
 
 
-def _read_package_text(image: Image.Image) -> str:
+def _read_package_text(image: Image.Image, object_scores: np.ndarray) -> str:
     text_image = ImageOps.autocontrast(ImageOps.grayscale(image))
     text_image = ImageEnhance.Contrast(text_image).enhance(1.5)
     longest_side = max(text_image.size)
@@ -125,22 +125,42 @@ def _read_package_text(image: Image.Image) -> str:
             image_file.truncate()
             text_image.save(image_file, format="PNG")
             image_file.flush()
-        outputs: dict[str, str] = {}
-        # Block mode (6) is quicker, so it runs first; sparse mode (11) adds
-        # scattered label text when time allows.
-        for page_mode in ("6", "11"):
+        outputs: list[str] = []
+
+        def read(languages: str, page_mode: str) -> bool:
+            """Run one OCR pass; False when the time budget ran out."""
             try:
                 result = tesseract(
-                    "--tessdata-dir", str(TESSDATA_DIR), "-l", "eng+ben",
+                    "--tessdata-dir", str(TESSDATA_DIR), "-l", languages,
                     "--psm", page_mode, check=True,
                 )
             except subprocess.TimeoutExpired:
                 if not outputs:
                     raise
-                print(f"OCR mode {page_mode} timed out; using the text already read.", flush=True)
-                break
-            outputs[page_mode] = result.stdout.casefold()
-    return "\n".join(outputs[mode] for mode in ("11", "6") if mode in outputs)
+                print(f"OCR pass {languages}/{page_mode} timed out; using the text already read.", flush=True)
+                return False
+            outputs.append(result.stdout.casefold())
+            return True
+
+        def text() -> str:
+            return "\n".join(outputs)
+
+        # Passes run cheapest first and stop once the text settles the scan.
+        # On a 0.1 CPU host the Bengali model makes a pass about 3x slower and
+        # sparse mode (11) on a busy photo can take a minute, so they run only
+        # when the quicker passes did not find enough.
+        if not read("eng", "6"):
+            return text()
+        if _looks_like_medicine_package(text(), object_scores):
+            if _extract_batch_number(text()) is None:
+                read("eng", "11")  # Looks for a scattered batch/lot label.
+            return text()
+        if not read("eng+ben", "6"):
+            return text()
+        if _looks_like_medicine_package(text(), object_scores):
+            return text()
+        read("eng+ben", "11")
+    return text()
 
 
 def _extract_batch_number(text: str) -> str | None:
@@ -297,28 +317,30 @@ def _analyse_image(contents: bytes) -> dict[str, object]:
         with Image.open(BytesIO(contents)) as source:
             image = ImageOps.exif_transpose(source).convert("RGB")
             original_size = list(image.size)
+            package_screen_image = ImageOps.fit(
+                image,
+                IMAGE_SIZE,
+                method=Image.Resampling.BILINEAR,
+            )
+            # The image screen is fast, so it runs before OCR and lets the
+            # text check stop as soon as it has enough.
+            object_batch = np.expand_dims(np.asarray(package_screen_image, dtype=np.float32), axis=0)
+            # MobileNetV2 preprocessing: scale 0-255 pixels to -1..1.
+            object_batch = object_batch / 127.5 - 1.0
+            object_scores = package_model(object_batch)[0]
             try:
-                package_text = _read_package_text(image)
+                package_text = _read_package_text(image, object_scores)
             except (OSError, subprocess.SubprocessError) as error:
                 print(f"OCR failed: {type(error).__name__}: {error}", flush=True)
                 raise HTTPException(
                     status_code=503,
                     detail="The medicine-package text check could not finish. Please upload a clearer photo and try again.",
                 )
-            package_screen_image = ImageOps.fit(
-                image,
-                IMAGE_SIZE,
-                method=Image.Resampling.BILINEAR,
-            )
             image = image.resize(IMAGE_SIZE, Image.Resampling.BILINEAR)
             batch = np.expand_dims(np.asarray(image, dtype=np.float32), axis=0)
     except (UnidentifiedImageError, OSError, ValueError):
         raise HTTPException(status_code=400, detail="The uploaded file is not a readable image.")
 
-    object_batch = np.expand_dims(np.asarray(package_screen_image, dtype=np.float32), axis=0)
-    # MobileNetV2 preprocessing: scale 0-255 pixels to -1..1.
-    object_batch = object_batch / 127.5 - 1.0
-    object_scores = package_model(object_batch)[0]
     package_detected = _looks_like_medicine_package(package_text, object_scores)
     if not package_detected:
         raise HTTPException(
