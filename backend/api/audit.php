@@ -83,7 +83,18 @@ try {
     }
 
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
-        if (in_array($currentUser['role'], ['regulator', 'admin'], true)) {
+        $canViewAllScans = in_array($currentUser['role'], ['regulator', 'admin'], true);
+        if (($_GET['count_only'] ?? '') === '1') {
+            if ($canViewAllScans) {
+                $countStatement = $pdo->query('SELECT COUNT(*) FROM verification_logs');
+            } else {
+                $countStatement = $pdo->prepare('SELECT COUNT(*) FROM verification_logs WHERE user_id = ?');
+                $countStatement->execute([$userId]);
+            }
+            auditRespond(['total_count' => (int) $countStatement->fetchColumn()]);
+        }
+
+        if ($canViewAllScans) {
             $statement = $pdo->query(
                 'SELECT v.id, v.user_id, v.image_name, v.batch_number, v.status, v.label_1_score, v.authentic_probability,
                         v.counterfeit_probability, v.threshold_value, v.created_at,
@@ -93,6 +104,7 @@ try {
                  LEFT JOIN scan_images i ON i.verification_log_id = v.id
                  ORDER BY v.id DESC LIMIT 500'
             );
+            $countStatement = $pdo->query('SELECT COUNT(*) FROM verification_logs');
         } else {
             $statement = $pdo->prepare(
                 'SELECT v.id, v.user_id, v.image_name, v.batch_number, v.status, v.label_1_score, v.authentic_probability,
@@ -103,8 +115,13 @@ try {
                  WHERE v.user_id = ? ORDER BY v.id DESC LIMIT 500'
             );
             $statement->execute([$userId]);
+            $countStatement = $pdo->prepare('SELECT COUNT(*) FROM verification_logs WHERE user_id = ?');
+            $countStatement->execute([$userId]);
         }
-        auditRespond(['logs' => array_map('publicLog', $statement->fetchAll())]);
+        auditRespond([
+            'logs' => array_map('publicLog', $statement->fetchAll()),
+            'total_count' => (int) $countStatement->fetchColumn(),
+        ]);
     }
 
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {

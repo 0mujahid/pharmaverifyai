@@ -90,13 +90,68 @@ try {
     }
 
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
-        if (in_array($user['role'], ['regulator', 'admin'], true)) {
+        $canViewAllReports = in_array($user['role'], ['regulator', 'admin'], true);
+        if (($_GET['counterfeit_map'] ?? '') === '1') {
+            if ($canViewAllReports) {
+                $mapStatement = $pdo->query(
+                    "SELECT location, created_at FROM incident_reports
+                     WHERE model_status = 'COUNTERFEIT' ORDER BY id DESC LIMIT 500"
+                );
+            } else {
+                $mapStatement = $pdo->prepare(
+                    "SELECT location, created_at FROM incident_reports
+                     WHERE reporter_user_id = ? AND model_status = 'COUNTERFEIT'
+                     ORDER BY id DESC LIMIT 500"
+                );
+                $mapStatement->execute([$userId]);
+            }
+            incidentRespond(['counterfeit_reports' => $mapStatement->fetchAll()]);
+        }
+        if (($_GET['count_only'] ?? '') === '1') {
+            if ($canViewAllReports) {
+                $countStatement = $pdo->query('SELECT COUNT(*) FROM incident_reports');
+                $counterfeitLotStatement = $pdo->query(
+                    "SELECT COUNT(DISTINCT COALESCE(NULLIF(TRIM(batch_number), ''), CONCAT('report:', id)))
+                     FROM incident_reports WHERE model_status = 'COUNTERFEIT'"
+                );
+            } else {
+                $countStatement = $pdo->prepare('SELECT COUNT(*) FROM incident_reports WHERE reporter_user_id = ?');
+                $countStatement->execute([$userId]);
+                $counterfeitLotStatement = $pdo->prepare(
+                    "SELECT COUNT(DISTINCT COALESCE(NULLIF(TRIM(batch_number), ''), CONCAT('report:', id)))
+                     FROM incident_reports WHERE reporter_user_id = ? AND model_status = 'COUNTERFEIT'"
+                );
+                $counterfeitLotStatement->execute([$userId]);
+            }
+            incidentRespond([
+                'total_count' => (int) $countStatement->fetchColumn(),
+                'counterfeit_lot_count' => (int) $counterfeitLotStatement->fetchColumn(),
+            ]);
+        }
+
+        if ($canViewAllReports) {
             $statement = $pdo->query(incidentSelect() . ' ORDER BY r.id DESC LIMIT 300');
+            $countStatement = $pdo->query('SELECT COUNT(*) FROM incident_reports');
+            $counterfeitLotStatement = $pdo->query(
+                "SELECT COUNT(DISTINCT COALESCE(NULLIF(TRIM(batch_number), ''), CONCAT('report:', id)))
+                 FROM incident_reports WHERE model_status = 'COUNTERFEIT'"
+            );
         } else {
             $statement = $pdo->prepare(incidentSelect() . ' WHERE r.reporter_user_id = ? ORDER BY r.id DESC LIMIT 100');
             $statement->execute([$userId]);
+            $countStatement = $pdo->prepare('SELECT COUNT(*) FROM incident_reports WHERE reporter_user_id = ?');
+            $countStatement->execute([$userId]);
+            $counterfeitLotStatement = $pdo->prepare(
+                "SELECT COUNT(DISTINCT COALESCE(NULLIF(TRIM(batch_number), ''), CONCAT('report:', id)))
+                 FROM incident_reports WHERE reporter_user_id = ? AND model_status = 'COUNTERFEIT'"
+            );
+            $counterfeitLotStatement->execute([$userId]);
         }
-        incidentRespond(['reports' => array_map('publicIncident', $statement->fetchAll())]);
+        incidentRespond([
+            'reports' => array_map('publicIncident', $statement->fetchAll()),
+            'total_count' => (int) $countStatement->fetchColumn(),
+            'counterfeit_lot_count' => (int) $counterfeitLotStatement->fetchColumn(),
+        ]);
     }
 
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {

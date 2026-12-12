@@ -13,8 +13,40 @@ export class StateStore {
   
       // Filled from persistent database records on app startup.
       this.auditLogs = [];
+      this.auditLogCount = 0;
       this.incidentReports = [];
+      this.incidentReportCount = 0;
+      this.counterfeitLotCount = 0;
+      this.counterfeitReports = [];
       this.latestPrediction = null;
+
+      // Illustrative catalog for browsing; entries are not verified records.
+      this.galleryReferences = [
+        {
+          maker: 'Square Pharmaceuticals',
+          products: [
+            { name: 'Napa Extra', href: 'https://medex.com.bd/index.php/brands/10592/napa-extra-500-mg-tablet/en', image: 'https://medex.com.bd/storage/images/packaging/napa-extra-500-mg-tablet-46174620412-i1-S6ON0Cv84Db8DclIKRNt.webp', source: 'MedEx' },
+            { name: 'Seclo 20mg', href: 'https://medex.com.bd/brands/1958/seclo-20-mg-ec-capsule', image: 'https://medex.com.bd/storage/images/packaging/seclo-20-mg-capsule-86285846171-i1-lUXWj4eP5tZMT3MfhLGJ.jpg', source: 'MedEx' },
+            { name: 'Ace Plus 500mg', href: 'https://medex.com.bd/index.php/brands/10557/ace-plus-500-mg-tablet/en', image: 'https://medex.com.bd/storage/images/packaging/ace-plus-500-mg-tablet-94190812997-i1-262BmBeqPiu3RGuLpLNF.jpg', source: 'MedEx' }
+          ]
+        },
+        {
+          maker: 'Beximco Pharma',
+          products: [
+            { name: 'Napa 500mg', href: 'https://medex.com.bd/brands/10452/napa-500-mg-tablet/en', image: 'https://medex.com.bd/storage/images/packaging/napa-500-mg-tablet-95324450053-i1-jtmMTho0xPmKADM1kMTq.jpg', source: 'MedEx' },
+            { name: 'Neoceptin R', href: 'https://beximcopharma.com/products/brand-details/neoceptin-r', image: 'https://beximco-pharma.com/cdn/bpl/product/img/neoceptin-R-1.jpg', source: 'Beximco Pharma' },
+            { name: 'Azithrocin', href: 'https://medex.com.bd/index.php/brands/8607/azithrocin-500-mg-tablet', image: 'https://medex.com.bd/storage/images/packaging/azithrocin-500-mg-tablet-46523356028-i1-J8G6X4anvtDPazcltI55.jpg', source: 'MedEx' }
+          ]
+        },
+        {
+          maker: 'Incepta & Renata',
+          products: [
+            { name: 'Pantonix 20mg', href: 'https://medex.com.bd/brands/2199/pantonix-20-mg-ec-tablet', image: 'https://medex.com.bd/storage/images/packaging/pantonix-20-mg-tablet-34156233910-i1-yGufaHTMYvSr01Zdjhw1.webp', source: 'MedEx' },
+            { name: 'Maxpro 20mg', href: 'https://medex.com.bd/brands/2076/maxpro-20-mg-ec-tablet/en', image: 'https://medex.com.bd/storage/images/packaging/maxpro-20-mg-tablet-11414064409-i1-pVhK0C8pZNFoIMztwlWS.jpg', source: 'MedEx' },
+            { name: 'Fexo 120mg', href: 'https://medex.com.bd/index.php/brands/12095/fexo-120-mg-tablet', image: 'https://medex.com.bd/storage/images/packaging/fexo-120-mg-tablet-92743495869-i1-jotY79QLruvIFSVRvvSu.jpg', source: 'MedEx' }
+          ]
+        }
+      ];
   
       // Test Presets
       this.presets = {

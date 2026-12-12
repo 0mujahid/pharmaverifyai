@@ -305,12 +305,17 @@ def _analyse_image(contents: bytes) -> dict[str, object]:
                     status_code=503,
                     detail="The medicine-package text check could not finish. Please upload a clearer photo and try again.",
                 )
+            package_screen_image = ImageOps.fit(
+                image,
+                IMAGE_SIZE,
+                method=Image.Resampling.BILINEAR,
+            )
             image = image.resize(IMAGE_SIZE, Image.Resampling.BILINEAR)
             batch = np.expand_dims(np.asarray(image, dtype=np.float32), axis=0)
     except (UnidentifiedImageError, OSError, ValueError):
         raise HTTPException(status_code=400, detail="The uploaded file is not a readable image.")
 
-    object_batch = np.expand_dims(np.asarray(image, dtype=np.float32), axis=0)
+    object_batch = np.expand_dims(np.asarray(package_screen_image, dtype=np.float32), axis=0)
     # MobileNetV2 preprocessing: scale 0-255 pixels to -1..1.
     object_batch = object_batch / 127.5 - 1.0
     object_scores = package_model(object_batch)[0]

@@ -1,6 +1,6 @@
-import { StateStore } from './StateStore.js?v=20261209e';
-import { UIManager } from './UIManager.js?v=20261210a';
-import { VisionEngine } from './VisionEngine.js?v=20261210a';
+import { StateStore } from './StateStore.js?v=20261212f';
+import { UIManager } from './UIManager.js?v=20261212g';
+import { VisionEngine } from './VisionEngine.js?v=20261212a';
 
 class PharmaVerifyApp {
   constructor() {
@@ -11,6 +11,7 @@ class PharmaVerifyApp {
     this.checkDatabaseConnection();
     this.vision.checkModelConnection();
     this.restoreSession();
+    this.startIncidentCountRefresh();
   }
 
   init() {
@@ -20,6 +21,7 @@ class PharmaVerifyApp {
     this.ui.renderAuditLogs();
     this.ui.updateAuthHeader();
     this.ui.applyRoleExperience();
+    this.ui.renderGallery();
   }
 
   setTheme(themeName) {
@@ -74,6 +76,7 @@ class PharmaVerifyApp {
       this.ui.applyRoleExperience();
       await this.loadAuditLogs();
       await this.loadIncidentReports();
+      await this.loadCounterfeitMapReports();
       await this.loadUsers();
     } catch {
       this.store.currentUser = null;
@@ -82,6 +85,9 @@ class PharmaVerifyApp {
       this.store.auditLogs = [];
       this.ui.renderAuditLogs();
       this.store.incidentReports = [];
+      this.store.incidentReportCount = 0;
+      this.store.counterfeitLotCount = 0;
+      this.store.counterfeitReports = [];
       this.ui.renderIncidentReports();
     }
   }
@@ -135,6 +141,9 @@ class PharmaVerifyApp {
     this.store.auditLogs = [];
     this.ui.renderAuditLogs();
     this.store.incidentReports = [];
+    this.store.incidentReportCount = 0;
+    this.store.counterfeitLotCount = 0;
+    this.store.counterfeitReports = [];
     this.ui.renderIncidentReports();
     this.store.users = [];
     this.ui.renderUsers();
@@ -144,6 +153,7 @@ class PharmaVerifyApp {
   async loadAuditLogs() {
     if (!this.store.currentUser) {
       this.store.auditLogs = [];
+      this.store.auditLogCount = 0;
       this.ui.renderAuditLogs();
       return;
     }
@@ -152,6 +162,7 @@ class PharmaVerifyApp {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not load scan history.');
       this.store.auditLogs = result.logs || [];
+      this.store.auditLogCount = Number(result.total_count ?? this.store.auditLogs.length) || 0;
       this.ui.renderAuditLogs();
     } catch (error) {
       this.ui.showToast(error.message || 'Could not load scan history.', 'error');
@@ -441,6 +452,9 @@ class PharmaVerifyApp {
   async loadIncidentReports() {
     if (!this.store.currentUser) {
       this.store.incidentReports = [];
+      this.store.incidentReportCount = 0;
+      this.store.counterfeitLotCount = 0;
+      this.store.counterfeitReports = [];
       this.ui.renderIncidentReports();
       return;
     }
@@ -449,9 +463,88 @@ class PharmaVerifyApp {
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Could not load incident reports.');
       this.store.incidentReports = result.reports || [];
+      this.store.incidentReportCount = Number(result.total_count ?? this.store.incidentReports.length) || 0;
+      this.store.counterfeitLotCount = Number(result.counterfeit_lot_count) || 0;
+      this.store.counterfeitReports = this.store.incidentReports.filter(report => report.model_status === 'COUNTERFEIT');
       this.ui.renderIncidentReports();
     } catch (error) {
       this.ui.showToast(error.message || 'Could not load incident reports.', 'error');
+    }
+  }
+
+  startIncidentCountRefresh() {
+    if (this.incidentCountRefreshTimer) return;
+    this.incidentCountRefreshTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        this.loadIncidentReportCount();
+        this.loadAuditLogCount();
+        this.loadCounterfeitMapReports();
+      }
+    }, 15000);
+  }
+
+  async loadCounterfeitMapReports() {
+    if (!this.store.currentUser || !['admin', 'regulator'].includes(this.ui.roleKey()) || this.mapReportsRequestPending) return;
+    this.mapReportsRequestPending = true;
+    try {
+      const response = await fetch('./api/incidents?counterfeit_map=1', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!response.ok) return;
+      const result = await response.json().catch(() => ({}));
+      this.store.counterfeitReports = result.counterfeit_reports || [];
+      this.ui.renderSurveillanceMap();
+    } catch {
+      // Keep the last known map pins if a periodic refresh fails.
+    } finally {
+      this.mapReportsRequestPending = false;
+    }
+  }
+
+  async loadAuditLogCount() {
+    const requestedForUserId = this.store.currentUser?.id;
+    if (!requestedForUserId || this.auditCountRequestPending) return;
+    this.auditCountRequestPending = true;
+    try {
+      const response = await fetch('./api/audit?count_only=1', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!response.ok) return;
+      const result = await response.json().catch(() => ({}));
+      const count = Number(result.total_count);
+      if (!Number.isFinite(count) || this.store.currentUser?.id !== requestedForUserId) return;
+      this.store.auditLogCount = count;
+      this.ui.updateInspectionCount();
+    } catch {
+      // Keep the last known count if a periodic refresh fails.
+    } finally {
+      this.auditCountRequestPending = false;
+    }
+  }
+
+  async loadIncidentReportCount() {
+    const requestedForUserId = this.store.currentUser?.id;
+    if (!requestedForUserId || this.incidentCountRequestPending) return;
+    this.incidentCountRequestPending = true;
+    try {
+      const response = await fetch('./api/incidents?count_only=1', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!response.ok) return;
+      const result = await response.json().catch(() => ({}));
+      const count = Number(result.total_count);
+      if (!Number.isFinite(count) || this.store.currentUser?.id !== requestedForUserId) return;
+      this.store.incidentReportCount = count;
+      this.store.counterfeitLotCount = Number(result.counterfeit_lot_count) || 0;
+      this.ui.updateIncidentCount();
+      this.ui.updateCounterfeitLotCount();
+    } catch {
+      // Keep the last known count if a periodic refresh fails.
+    } finally {
+      this.incidentCountRequestPending = false;
     }
   }
 
@@ -494,6 +587,7 @@ class PharmaVerifyApp {
       document.getElementById('incident-notes').value = '';
       this.ui.closeReportModal();
       await this.loadIncidentReports();
+      await this.loadCounterfeitMapReports();
       this.ui.setTab('history');
       document.getElementById('incident-reports-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
       this.ui.showToast(`Incident report #${result.report_id} submitted to the in-app review queue.`, 'success');

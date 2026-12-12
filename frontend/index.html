@@ -615,24 +615,10 @@
               <span>BD-DIVISIONS</span>
             </div>
 
-            <div class="relative w-full h-40">
-              <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 cursor-pointer" onclick="app.ui.showCluster('Dhaka', '18 Fake Batches intercepted in Mirpur & Mitford')">
-                <div class="w-5 h-5 rounded-full bg-rose-500/30 animate-ping absolute -inset-0.5"></div>
-                <div class="w-4 h-4 rounded-full bg-rose-600 border-2 border-white flex items-center justify-center text-[8px] text-white font-bold">18</div>
-                <span class="absolute top-4 left-1/2 -translate-x-1/2 text-[9px] font-bold text-rose-300 font-mono">Dhaka</span>
-              </div>
-              <div class="absolute bottom-4 right-8 cursor-pointer" onclick="app.ui.showCluster('Chattogram', '6 Packaging discrepancies flagged')">
-                <div class="w-3.5 h-3.5 rounded-full bg-amber-500 border border-white"></div>
-                <span class="absolute top-3.5 left-1/2 -translate-x-1/2 text-[8px] text-amber-300 font-mono">Chattogram</span>
-              </div>
-              <div class="absolute top-8 left-8 cursor-pointer" onclick="app.ui.showCluster('Rajshahi', '2 Counterfeit strips flagged')">
-                <div class="w-3 h-3 rounded-full bg-emerald-500 border border-white"></div>
-                <span class="absolute top-3 left-1/2 -translate-x-1/2 text-[8px] text-emerald-300 font-mono">Rajshahi</span>
-              </div>
-            </div>
+            <div id="surveillance-map-pins" class="relative w-full h-40" aria-label="Reported counterfeit cases by division"></div>
 
             <div id="cluster-info-box" class="bg-slate-950/90 border border-slate-700 p-2 rounded-xl text-[10px] text-slate-300 font-mono">
-              Tap a city pin to view regional counterfeit statistics.
+              Reported counterfeit cases will appear here by division.
             </div>
           </div>
         </div>
@@ -654,29 +640,8 @@
           </label>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div class="gallery-item p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
-            <div class="flex justify-between font-bold text-slate-800 dark:text-white">
-              <span>Square Pharmaceuticals</span>
-              <span class="text-emerald-600 font-mono">12 Templates</span>
-            </div>
-            <p class="text-slate-500">Napa Extra, Seclo 20mg, Ace Plus 500mg</p>
-          </div>
-          <div class="gallery-item p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
-            <div class="flex justify-between font-bold text-slate-800 dark:text-white">
-              <span>Beximco Pharma</span>
-              <span class="text-emerald-600 font-mono">8 Templates</span>
-            </div>
-            <p class="text-slate-500">Napa 500mg, Neoceptin R, Azithrocin</p>
-          </div>
-          <div class="gallery-item p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
-            <div class="flex justify-between font-bold text-slate-800 dark:text-white">
-              <span>Incepta & Renata</span>
-              <span class="text-emerald-600 font-mono">14 Templates</span>
-            </div>
-            <p class="text-slate-500">Pantonix 20mg, Maxpro 20mg, Fexo 120mg</p>
-          </div>
-        </div>
+        <p id="gallery-results-summary" class="text-[11px] text-slate-500 dark:text-slate-400" aria-live="polite"></p>
+        <div id="gallery-items" class="grid grid-cols-1 md:grid-cols-3 gap-4"></div>
         <p id="gallery-empty" class="hidden py-5 text-center text-xs text-slate-500">No matching sample products.</p>
       </div>
     </section>
@@ -698,15 +663,15 @@
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           <div class="bg-white/5 border border-white/10 rounded-2xl p-4">
             <span class="text-slate-400">Flagged Incidents</span>
-            <div class="text-2xl font-black text-rose-400 mt-1 font-mono">142</div>
+            <div id="flagged-incidents-count" class="text-2xl font-black text-rose-400 mt-1 font-mono">0</div>
           </div>
           <div class="bg-white/5 border border-white/10 rounded-2xl p-4">
             <span class="text-slate-400">Field Inspections</span>
-            <div class="text-2xl font-black text-amber-400 mt-1 font-mono">38</div>
+            <div id="field-inspections-count" class="text-2xl font-black text-amber-400 mt-1 font-mono">0</div>
           </div>
           <div class="bg-white/5 border border-white/10 rounded-2xl p-4">
-            <span class="text-slate-400">Seized Lots</span>
-            <div class="text-2xl font-black text-cyan-400 mt-1 font-mono">14</div>
+            <span class="text-slate-400">Reported Counterfeit Lots</span>
+            <div id="counterfeit-lots-count" class="text-2xl font-black text-cyan-400 mt-1 font-mono">0</div>
           </div>
           <div class="bg-white/5 border border-white/10 rounded-2xl p-4">
             <span class="text-slate-400">Model ROC AUC</span>
@@ -1122,6 +1087,6 @@
 
   <!-- ================= MODULAR ES6 CLASSES ================= -->
   <script src="./api/config"></script>
-  <script type="module" src="./App.js?v=20261210a"></script>
+  <script type="module" src="./App.js?v=20261212h"></script>
 </body>
 </html>

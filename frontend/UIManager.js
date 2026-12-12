@@ -77,7 +77,9 @@ export class UIManager {
 
       document.querySelectorAll('[data-role-nav]').forEach(button => {
         const tab = button.dataset.roleNav;
-        button.classList.toggle('hidden', !config.tabs.includes(tab));
+        const visible = config.tabs.includes(tab);
+        button.classList.toggle('hidden', !visible);
+        if (tab === 'admin') button.style.display = visible ? '' : 'none';
         const label = button.querySelector('[data-i18n]');
         if (label && config.labels[tab]) label.innerText = config.labels[tab];
       });
@@ -137,13 +139,62 @@ export class UIManager {
       window.lucide?.createIcons();
     }
 
+    renderGallery() {
+      const container = document.getElementById('gallery-items');
+      const empty = document.getElementById('gallery-empty');
+      const summary = document.getElementById('gallery-results-summary');
+      if (!container || !empty || !summary) return;
+
+      const query = (document.getElementById('gallery-search')?.value || '').trim().toLowerCase();
+      const groups = this.store.galleryReferences || [];
+      const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      })[char]);
+      let makerCount = 0;
+      let referenceCount = 0;
+
+      const cards = groups.map(group => {
+        const makerMatch = group.maker.toLowerCase().includes(query);
+        const products = group.products.filter(product => makerMatch || product.name.toLowerCase().includes(query));
+        if (!products.length) return '';
+        makerCount += 1;
+        referenceCount += products.length;
+        return `
+          <details class="gallery-item group rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs">
+            <summary class="flex cursor-pointer list-none items-start justify-between gap-3 p-4 font-bold text-slate-800 dark:text-white">
+              <span>${esc(group.maker)}</span>
+              <span class="shrink-0 text-emerald-600 font-mono">${this.store.lang === 'bn' ? `${products.length}টি মিল` : `${products.length} ${products.length === 1 ? 'match' : 'matches'}`}</span>
+            </summary>
+            <ul class="space-y-2 border-t border-slate-200 dark:border-slate-700 px-4 py-3 text-slate-600 dark:text-slate-300">
+              ${products.map(product => `
+                <li>
+                  <a class="flex items-center gap-3 rounded-xl p-2 hover:bg-emerald-50 dark:hover:bg-slate-800 transition-colors" href="${esc(product.href)}" target="_blank" rel="noopener noreferrer" aria-label="View ${esc(product.name)} on ${esc(product.source)}">
+                    <img class="h-12 w-12 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1" src="${esc(product.image)}" alt="${esc(product.name)} medicine package" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'">
+                    <span class="min-w-0">
+                      <span class="block font-medium text-slate-700 dark:text-slate-200">${esc(product.name)}</span>
+                      <span class="mt-0.5 block text-[10px] text-emerald-700 dark:text-emerald-400">View reference on ${esc(product.source)} ↗</span>
+                    </span>
+                  </a>
+                </li>`).join('')}
+            </ul>
+          </details>`;
+      }).join('');
+
+      container.innerHTML = cards;
+      empty.classList.toggle('hidden', referenceCount > 0);
+      if (this.store.lang === 'bn') {
+        summary.textContent = query
+          ? `${makerCount} জন প্রস্তুতকারকের ${referenceCount}টি নমুনা ওষুধ মিলেছে।`
+          : `${makerCount} জন প্রস্তুতকারকের ${referenceCount}টি নমুনা ওষুধ। উদাহরণ দেখতে প্রস্তুতকারক নির্বাচন করুন।`;
+      } else {
+        summary.textContent = query
+          ? `${referenceCount} matching sample ${referenceCount === 1 ? 'medicine' : 'medicines'} from ${makerCount} ${makerCount === 1 ? 'maker' : 'makers'}.`
+          : `${referenceCount} sample medicines from ${makerCount} makers. Select a maker to browse its package images.`;
+      }
+    }
+
     filterGallery() {
-      const query = document.getElementById('gallery-search').value.trim().toLowerCase();
-      document.querySelectorAll('.gallery-item').forEach(card => {
-        card.classList.toggle('hidden', !card.textContent.toLowerCase().includes(query));
-      });
-      const visible = [...document.querySelectorAll('.gallery-item')].some(card => !card.classList.contains('hidden'));
-      document.getElementById('gallery-empty').classList.toggle('hidden', visible);
+      this.renderGallery();
     }
   
     applyTheme(themeName) {
@@ -182,6 +233,7 @@ export class UIManager {
   
     renderAuditLogs(items = this.store.auditLogs) {
       this.renderAdminMedia();
+      this.updateInspectionCount();
       const tbody = document.getElementById('audit-table-body');
       if (!tbody) return;
       tbody.innerHTML = '';
@@ -217,8 +269,89 @@ export class UIManager {
       });
     }
 
+    updateInspectionCount() {
+      const count = document.getElementById('field-inspections-count');
+      if (count) count.innerText = String(this.store.auditLogCount || 0);
+    }
+
+    updateIncidentCount() {
+      const incidentCount = document.getElementById('flagged-incidents-count');
+      if (incidentCount) incidentCount.innerText = String(this.store.incidentReportCount || 0);
+    }
+
+    updateCounterfeitLotCount() {
+      const lotsCount = document.getElementById('counterfeit-lots-count');
+      if (lotsCount) lotsCount.innerText = String(this.store.counterfeitLotCount || 0);
+    }
+
+    renderSurveillanceMap() {
+      const pinLayer = document.getElementById('surveillance-map-pins');
+      const infoBox = document.getElementById('cluster-info-box');
+      if (!pinLayer || !infoBox) return;
+
+      const divisions = [
+        { name: 'Rangpur', x: 29, y: 18, aliases: ['rangpur', 'dinajpur', 'gaibandha', 'kurigram', 'lalmonirhat', 'nilphamari', 'panchagarh', 'thakurgaon'] },
+        { name: 'Rajshahi', x: 17, y: 37, aliases: ['rajshahi', 'bogura', 'bogra', 'pabna', 'sirajganj', 'naogaon', 'natore', 'joypurhat', 'chapainawabganj'] },
+        { name: 'Mymensingh', x: 51, y: 28, aliases: ['mymensingh', 'jamalpur', 'sherpur', 'netrokona'] },
+        { name: 'Sylhet', x: 78, y: 29, aliases: ['sylhet', 'moulvibazar', 'habiganj', 'sunamganj'] },
+        { name: 'Dhaka', x: 52, y: 52, aliases: ['dhaka', 'mirpur', 'mitford', 'gazipur', 'narayanganj', 'tangail', 'manikganj', 'munshiganj', 'narsingdi', 'kishoreganj', 'faridpur', 'madaripur', 'gopalganj', 'rajbari', 'shariatpur'] },
+        { name: 'Khulna', x: 19, y: 69, aliases: ['khulna', 'jashore', 'jessore', 'satkhira', 'bagerhat', 'jhenaidah', 'magura', 'narail', 'kushtia', 'chuadanga', 'meherpur'] },
+        { name: 'Barishal', x: 47, y: 78, aliases: ['barishal', 'barisal', 'bhola', 'patuakhali', 'barguna', 'pirojpur', 'jhalokathi'] },
+        { name: 'Chattogram', x: 81, y: 73, aliases: ['chattogram', 'chittagong', 'cox bazar', 'coxs bazar', 'cumilla', 'comilla', 'feni', 'noakhali', 'lakshmipur', 'chandpur', 'brahmanbaria', 'rangamati', 'khagrachhari', 'khagrachari', 'bandarban'] },
+      ];
+      const groups = new Map(divisions.map(division => [division.name, []]));
+      const unmapped = [];
+      const reports = this.store.counterfeitReports || [];
+      reports.forEach(report => {
+        const location = String(report.location || '').toLowerCase();
+        const division = divisions.find(item => item.aliases.some(alias => location.includes(alias)));
+        if (division) groups.get(division.name).push(report);
+        else unmapped.push(report);
+      });
+
+      pinLayer.replaceChildren();
+      const addPin = (name, records, x, y, label = name) => {
+        const pin = document.createElement('button');
+        pin.type = 'button';
+        pin.className = 'absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center text-rose-200';
+        pin.style.left = `${x}%`;
+        pin.style.top = `${y}%`;
+        pin.setAttribute('aria-label', `${name}: ${records.length} reported counterfeit case${records.length === 1 ? '' : 's'}`);
+        pin.innerHTML = `
+          <span class="relative flex h-7 min-w-7 items-center justify-center rounded-full border-2 border-white bg-rose-600 px-1 text-[9px] font-bold text-white shadow-lg">
+            <span class="absolute -inset-1 rounded-full bg-rose-500/30 animate-ping"></span>
+            <span class="relative">${records.length}</span>
+          </span>
+          <span class="mt-0.5 whitespace-nowrap rounded bg-slate-950/80 px-1 text-[8px] font-mono">${label}</span>`;
+        pin.addEventListener('click', () => {
+          const locations = [...new Set(records.map(report => String(report.location || '').trim()).filter(Boolean))];
+          const details = `${records.length} reported counterfeit case${records.length === 1 ? '' : 's'}${locations.length ? ` · ${locations.slice(0, 3).join('; ')}` : ''}${locations.length > 3 ? '; and more' : ''}`;
+          this.showCluster(name, details);
+        });
+        pinLayer.appendChild(pin);
+      };
+
+      divisions.forEach(division => {
+        const records = groups.get(division.name);
+        if (records.length) addPin(division.name, records, division.x, division.y);
+      });
+      if (unmapped.length) addPin('Other areas', unmapped, 50, 91, 'Other');
+
+      const total = reports.length;
+      if (!total) {
+        infoBox.textContent = 'No reported counterfeit cases yet.';
+        return;
+      }
+      const divisionCount = [...groups.values()].filter(records => records.length).length;
+      const unlocatedText = unmapped.length ? ` · ${unmapped.length} in other or unrecognized locations` : '';
+      infoBox.textContent = `${total} reported counterfeit case${total === 1 ? '' : 's'} across ${divisionCount} division${divisionCount === 1 ? '' : 's'}${unlocatedText}. Select a pin for locations.`;
+    }
+
     renderIncidentReports(items = this.store.incidentReports) {
       this.renderAdminMedia();
+      this.updateIncidentCount();
+      this.updateCounterfeitLotCount();
+      this.renderSurveillanceMap();
       const tbody = document.getElementById('incident-reports-body');
       if (!tbody) return;
       const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -281,7 +414,12 @@ export class UIManager {
     }
   
     showCluster(city, details) {
-      document.getElementById('cluster-info-box').innerHTML = `<b class="text-emerald-400">${city}:</b> ${details}.`;
+      const box = document.getElementById('cluster-info-box');
+      if (!box) return;
+      const title = document.createElement('b');
+      title.className = 'text-emerald-400';
+      title.textContent = `${city}: `;
+      box.replaceChildren(title, document.createTextNode(details));
     }
   
     /* Auth & Report Modals */

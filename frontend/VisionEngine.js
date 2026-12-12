@@ -239,6 +239,7 @@ export class VisionEngine {
       throw new Error(result.error || `Audit log request failed (HTTP ${response.status}).`);
     }
     this.store.auditLogs.unshift(result.log);
+    this.store.auditLogCount = Number(this.store.auditLogCount || 0) + 1;
     sample.auditLogId = result.log.id;
     this.ui.renderAuditLogs();
   }
